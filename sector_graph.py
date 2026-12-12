@@ -18,20 +18,20 @@ class SectorGraph:
     @classmethod
     def from_edges(cls, n: int, edges: Iterable[tuple[int, int]]) -> "SectorGraph":
         """Start with n nodes and no sector dimensions."""
-        return cls._build(np.empty((n, 0), dtype=int), (), edges)
-
-    @classmethod
-    def _build(cls, sector, sector_sizes, edges):
-        adj = [set() for _ in sector]
+        adj = [set() for _ in range(n)]
         for u, v in edges:
             if not (0 <= u < len(adj) and 0 <= v < len(adj)) or u == v:
                 raise ValueError(f"invalid undirected edge: {(u, v)}")
             adj[u].add(v)
             adj[v].add(u)
+        return cls._build(np.empty((n, 0), dtype=int), (), [sorted(row) for row in adj])
+
+    @classmethod
+    def _build(cls, sector, sector_sizes, adj):
         degree = max(map(len, adj), default=0)
         neighbors = np.full((len(adj), degree), -1, dtype=int)
         for u, row in enumerate(adj):
-            neighbors[u, :len(row)] = sorted(row)
+            neighbors[u, :len(row)] = row
         return cls(neighbors, sector, sector_sizes)
 
     def edges(self):
@@ -46,6 +46,8 @@ class SectorGraph:
 
         Copy 0 keeps the input IDs. Later copies append non-pivots in input
         order. Repeated undirected edges coalesce (notably for k=2).
+        Non-pivots keep inherited slots, then add bridges in input order.
+        Pivots list fixed neighbors first, then one action block per copy.
         """
         n = len(self.sector)
         pivots = set(pivots)
@@ -67,16 +69,31 @@ class SectorGraph:
                     addresses.append((ALL if u in pivots else i, *old))
             copies.append(ids)
 
-        tiled_edges = []
-        internal = list(self.edges())
-        for i, ids in enumerate(copies):
-            following = copies[(i + 1) % k]
-            tiled_edges.extend((ids[u], ids[v]) for u, v in internal)
-            tiled_edges.extend((ids[u], following[v]) for u, v in edges)
+        # Define each action by its original destination and relative copy.
+        # Rebuilding from undirected edges would lose the order at one endpoint.
+        actions = [[(v, 0) for v in row if v >= 0] for row in self.neighbors]
+        for u, v in edges:
+            if u == v and (k == 1 or u in pivots):
+                raise ValueError(f"invalid undirected edge: {(u, v)}")
+            actions[u].append((v, 1))
+            actions[v].append((u, -1))
+
+        adj = [[] for _ in addresses]
+        for u, row in enumerate(actions):
+            if u in pivots:
+                # A shared source has no relative copy. Group by destination copy.
+                fixed = [v for v, _ in row if v in pivots]
+                block = [v for v, _ in row if v not in pivots]
+                targets = fixed + [ids[v] for ids in copies for v in block]
+                adj[u] = list(dict.fromkeys(targets))
+            else:
+                for i, ids in enumerate(copies):
+                    targets = [copies[(i + offset) % k][v] for v, offset in row]
+                    adj[ids[u]] = list(dict.fromkeys(targets))
 
         sizes = (k, *self.sector_sizes)
         sector = np.asarray(addresses, dtype=int).reshape(len(addresses), len(sizes))
-        return self._build(sector, sizes, tiled_edges)
+        return self._build(sector, sizes, adj)
 
 
 def three_community_graph() -> SectorGraph:

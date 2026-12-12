@@ -9,8 +9,13 @@ Algorithm for learning to optimize a network off-policy. A generalization of beh
 `sector_graph.three_community_graph()` builds a five-node community from two
 triangles with a shared pivot, then connects three such communities in a ring.
 For the resulting graph `g`, `g.neighbors[nodes, actions]` gives the next
-nodes for a batch of local actions (0 through 3). Slots are sorted by neighbor
-ID, not compass direction. In irregular intermediate graphs, `-1` pads
+nodes for a batch of local actions (0 through 3). Only the seed graph sorts
+neighbors by ID. Each `tile()` preserves inherited action slots at non-pivots
+and appends new edges in declaration order. At a shared pivot, edges to other
+pivots come first, followed by one identically ordered block per copy.
+In this graph, action 3 at any boundary node crosses a community bridge;
+reflection swaps the pivot's action blocks `(0, 1)` and `(2, 3)`.
+In irregular intermediate graphs, `-1` pads
 unavailable actions; mask these slots before selecting an action.
 
 `g.sector[node]` gives `(community, half)`, with dimension sizes

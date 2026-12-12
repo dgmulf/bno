@@ -11,4 +11,4 @@ metadata:
 
 # Merge changes
 
-Fetch origin/main, and rebase changes on the tip of origin if necessary. Resolve merge conflicts automatically when the intended result is clear; if not, ask the user for clarification before proceeding. Omit unit tests from version control unless explicitly instructed otherwise. Push to origin.
+Pull origin/main. Rebase changes on the tip of origin if necessary. If working on a separate feature branch, merge the feature branch with main. Resolve merge conflicts automatically when the intended result is clear; if not, ask the user for clarification before proceeding. Omit unit tests from version control unless explicitly instructed otherwise. Push main to origin.

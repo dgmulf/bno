@@ -13,10 +13,8 @@ nodes for a batch of local actions (0 through 3). Only the seed graph sorts
 neighbors by ID. Each `tile()` preserves inherited action slots at non-pivots
 and appends new edges in declaration order. At a shared pivot, edges to other
 pivots come first, followed by one identically ordered block per copy.
-In this graph, action 3 at any boundary node crosses a community bridge;
-reflection swaps the pivot's action blocks `(0, 1)` and `(2, 3)`.
-In irregular intermediate graphs, `-1` pads
-unavailable actions; mask these slots before selecting an action.
+In irregular intermediate graphs, `-1` pads unavailable actions; mask these
+slots before selecting an action.
 
 `g.sector[node]` gives `(community, half)`, with dimension sizes
 `g.sector_sizes == (3, 2)`. A pivot has `ALL` (`-1`) in the dimension where it
@@ -25,6 +23,26 @@ Hue and shade in the figure describe these sectors, not stochastic observations.
 
 Run `uv run --extra plot python plot_graph.py` to regenerate the figure and
 `uv run python -m unittest` to check the topology.
+
+### Action correspondence across sectors
+
+Let $\phi$ be the graph automorphism that rotates each community to the next
+one in the ring. For every node $s$ and action $a$,
+
+$$
+\operatorname{neighbors}[\phi(s), a]
+= \phi(\operatorname{neighbors}[s, a]).
+$$
+
+In other words, **acting and then rotating gives the same result as rotating
+and then acting.** For example, action 3 crosses a community bridge from
+node 2 to node 9. Rotating both endpoints gives the same action from node 7
+to node 14.
+
+Reflection reverses the ring and exchanges the two halves of each community.
+The same equation holds at non-pivots. At a shared pivot, reflection swaps
+the action blocks `(0, 1)` and `(2, 3)`, so the action on the left must also
+be reflected: `0 ↔ 2` and `1 ↔ 3`.
 
 ## Last-token traversal baseline
 
@@ -57,8 +75,8 @@ only its final color token; its embedding and readout are randomly initialized.
 
 ![Edge visitation frequency across five rollouts on the three-community graph](edge-visits.png)
 
-Run `uv run --extra plot python plot_graph.py --visits --seed 0` for the default
-experiment, or change `--seed` to generate another repeatable sample. The seed
+Run `uv run --extra plot python plot_graph.py --visits --seed 10` to reproduce
+this example, chosen to show visits across all three communities. The seed
 initializes the agent; a separate RNG seeded with `seed + 1` samples five
 100-step rollouts from node 0. Darker, thicker edges account for a larger
 share of the 500 moves. Traversals in opposite directions count toward the same

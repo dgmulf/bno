@@ -30,8 +30,8 @@ Let $\phi$ be the graph automorphism that rotates each community to the next
 one in the ring. For every node $s$ and action $a$,
 
 $$
-\operatorname{neighbors}[\phi(s), a]
-= \phi(\operatorname{neighbors}[s, a]).
+\mathrm{neighbors}[\phi(s), a]
+= \phi(\mathrm{neighbors}[s, a]).
 $$
 
 In other words, **acting and then rotating gives the same result as rotating

@@ -1,23 +1,87 @@
-"""Last-token policy and trajectory collection for graph traversal."""
+"""Causal transformer and trajectory collection for graph traversal."""
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
+import torch
+from torch import Tensor, nn
+from torch.nn import functional as F
 
 from sector_graph import SectorGraph
 from tokenizer import Tokenizer
 
 
-class LastTokenAgent:
-    def __init__(self, vocab_size: int, rng: np.random.Generator, embedding_dim: int = 8):
-        self.embedding = rng.standard_normal((vocab_size, embedding_dim))
-        self.readout = rng.standard_normal((embedding_dim, vocab_size)) / np.sqrt(embedding_dim)
+KVCache = dict[int, tuple[Tensor, Tensor]]
 
-    def __call__(self, history: np.ndarray) -> np.ndarray:
-        """Map an observable history prefix to logits over all colors and edges."""
-        return self.embedding[history[-1]] @ self.readout
+
+def rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
+    """Rotate adjacent pairs of channels within each attention head."""
+    a, b = x[..., ::2], x[..., 1::2]
+    return torch.stack((a * cos - b * sin, a * sin + b * cos), dim=-1).flatten(-2)
+
+
+class Block(nn.Module):
+    def __init__(self, width: int, heads: int):
+        super().__init__()
+        self.heads = heads
+        self.norm = nn.LayerNorm(width)
+        self.qkv = nn.Linear(width, 3 * width)
+        self.out = nn.Linear(width, width)
+        self.mlp = nn.Sequential(
+            nn.LayerNorm(width), nn.Linear(width, 4 * width), nn.GELU(), nn.Linear(4 * width, width)
+        )
+
+    def forward(self, x, cos, sin, mask, past):
+        batch, length, width = x.shape
+        qkv = self.qkv(self.norm(x)).view(batch, length, 3, self.heads, width // self.heads)
+        q, k, v = qkv.transpose(1, 3).unbind(2)
+        q, k = rotate(q, cos, sin), rotate(k, cos, sin)
+        if past is not None:
+            k = torch.cat((past[0], k), dim=2)
+            v = torch.cat((past[1], v), dim=2)
+        y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, is_causal=mask is None)
+        x = x + self.out(y.transpose(1, 2).reshape(batch, length, width))
+        return x + self.mlp(x), (k, v)
+
+
+class TransformerAgent(nn.Module):
+    def __init__(self, vocab_size: int, *, layers: int = 2, width: int = 32, heads: int = 4):
+        super().__init__()
+        if min(layers, width, heads) < 1 or width % (2 * heads):
+            raise ValueError("expected positive dimensions and an even width per head")
+        dim = width // heads
+        self.register_buffer("frequencies", 10000 ** (-torch.arange(0, dim, 2).float() / dim))
+        self.initial_logits = nn.Parameter(torch.zeros(vocab_size))
+        self.embedding = nn.Embedding(vocab_size, width)
+        self.blocks = nn.ModuleList(Block(width, heads) for _ in range(layers))
+        self.readout = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, vocab_size))
+
+    def forward(self, tokens: Tensor, cache: KVCache | None = None) -> Tensor:
+        """Return [batch, time, vocab] logits. Pass {} to cache, then only new tokens."""
+        offset = cache[0][0].size(2) if cache else 0
+        positions = torch.arange(offset, offset + tokens.size(1), device=tokens.device)
+        angles = positions[:, None] * self.frequencies
+        x = self.embedding(tokens)
+        cos, sin = angles.cos().to(x.dtype), angles.sin().to(x.dtype)
+        mask = None
+        if offset:
+            # Cached keys precede every query; only the new suffix needs masking.
+            keys = torch.arange(offset + tokens.size(1), device=tokens.device)
+            mask = keys <= positions[:, None]
+        for i, block in enumerate(self.blocks):
+            x, kv = block(x, cos, sin, mask, cache.get(i) if cache is not None else None)
+            if cache is not None:
+                cache[i] = kv
+        return self.readout(x)
+
+
+def community_colors(graph: SectorGraph) -> np.ndarray:
+    """Red, blue, then a split community with a red pivot and blue second half."""
+    community, half = graph.sector.T
+    blue = (community == 1) | ((community == 2) & (half == 1))
+    return np.eye(2)[blue.astype(int)]
 
 
 @dataclass
@@ -41,14 +105,32 @@ def edge_frequencies(trajectories: Iterable[Trajectory]) -> dict[tuple[int, int]
 def rollout(
     graph: SectorGraph,
     color_probs: np.ndarray,
-    agent: Callable[[np.ndarray], np.ndarray],
+    agent: TransformerAgent | None,
     rng: np.random.Generator,
     *,
     tokenizer: Tokenizer,
     start_node: int = 0,
     steps: int = 100,
 ) -> Trajectory:
-    """Walk local edge slots; draw a fresh color from color_probs[node] on every visit."""
+    """Walk from start_node, sampling valid slots uniformly if agent is None."""
+    batch = rollout_batch(graph, color_probs, agent, rng, tokenizer=tokenizer,
+                          count=1, start_node=start_node, steps=steps)
+    return Trajectory(batch.colors[0], batch.slots[0], batch.nodes[0])
+
+
+@torch.inference_mode()
+def rollout_batch(
+    graph: SectorGraph,
+    color_probs: np.ndarray,
+    agent: TransformerAgent | None,
+    rng: np.random.Generator,
+    *,
+    tokenizer: Tokenizer,
+    count: int,
+    start_node: int = 0,
+    steps: int = 100,
+) -> Trajectory:
+    """Advance independent walks together, returning one row per walk in each field."""
     n_nodes, n_edges = graph.neighbors.shape
     color_probs = np.asarray(color_probs, dtype=float)
     if color_probs.ndim != 2 or color_probs.shape[0] != n_nodes:
@@ -57,34 +139,43 @@ def rollout(
         raise ValueError("tokenizer must support all environment colors and edge slots")
     if np.any(color_probs < 0) or not np.allclose(color_probs.sum(axis=1), 1, rtol=0, atol=1e-8):
         raise ValueError("each color probability vector must be a distribution")
-    if not 0 <= start_node < n_nodes or steps < 0:
-        raise ValueError("expected a valid start node and a nonnegative number of steps")
+    if not 0 <= start_node < n_nodes or steps < 0 or count < 1:
+        raise ValueError("expected a valid start node, nonnegative steps and positive count")
 
-    history = np.empty(2 * steps + 1, dtype=int)
-    nodes = np.empty(steps + 1, dtype=int)
-    colors = np.empty(steps + 1, dtype=int)
-    slots = np.empty(steps, dtype=int)
-    nodes[0] = start_node
-    for t in range(steps + 1):
-        probs = color_probs[nodes[t]]
-        colors[t] = rng.choice(len(probs), p=probs)
-        history[2 * t] = tokenizer.color_tokens[colors[t]]
-        if t == steps:
-            break
+    color_cdf = color_probs.cumsum(axis=1)[:, :-1]
 
-        row = graph.neighbors[nodes[t]]
-        available = np.flatnonzero(row >= 0)
-        if not available.size:
-            raise ValueError(f"node {nodes[t]} has no outgoing edge")
+    def sample_colors(current):
+        return (rng.random((count, 1)) >= color_cdf[current]).sum(axis=1)
 
-        end = 2 * t + 1
-        logits = agent(history[:end])
-        if logits.shape != (tokenizer.vocab_size,):
-            raise ValueError("expected one logit per vocabulary token")
-        edge_logits = logits[tokenizer.edge_tokens[available]]
-        weights = np.exp(edge_logits - edge_logits.max())
-        slot = rng.choice(available, p=weights / weights.sum())
-        slots[t] = slot
-        history[end] = tokenizer.edge_tokens[slot]
-        nodes[t + 1] = row[slot]
+    cache: KVCache = {}
+    colors = np.empty((count, steps + 1), dtype=int)
+    slots = np.empty((count, steps), dtype=int)
+    nodes = np.empty((count, steps + 1), dtype=int)
+    nodes[:, 0] = start_node
+    colors[:, 0] = sample_colors(nodes[:, 0])
+    for t in range(steps):
+        rows = graph.neighbors[nodes[:, t]]
+        valid = rows >= 0
+        dead = ~valid.any(axis=1)
+        if dead.any():
+            raise ValueError(f"node {nodes[dead, t][0]} has no outgoing edge")
+
+        if agent is None:
+            # The maximum of independent uniform draws is equally likely in each valid slot.
+            scores = rng.random(rows.shape)
+        else:
+            suffix = tokenizer.color_tokens[colors[:, t, None]]
+            if t:
+                suffix = np.column_stack((tokenizer.edge_tokens[slots[:, t - 1]], suffix))
+            tokens = torch.as_tensor(suffix, dtype=torch.long, device=agent.frequencies.device)
+            logits = agent(tokens, cache)[:, -1]
+            if logits.size(1) != tokenizer.vocab_size:
+                raise ValueError("expected one logit per vocabulary token")
+            # Gumbel-max samples the edge-only softmax independently for each walk.
+            edge_logits = logits.cpu().numpy()[:, tokenizer.edge_tokens[:n_edges]]
+            scores = edge_logits + rng.gumbel(size=rows.shape)
+        scores[~valid] = -np.inf
+        slots[:, t] = scores.argmax(axis=1)
+        nodes[:, t + 1] = rows[np.arange(count), slots[:, t]]
+        colors[:, t + 1] = sample_colors(nodes[:, t + 1])
     return Trajectory(colors, slots, nodes)

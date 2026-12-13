@@ -7,11 +7,12 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+import torch
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.ticker import PercentFormatter
 
-from graph_agent import LastTokenAgent, Trajectory, edge_frequencies, rollout
+from graph_agent import TransformerAgent, Trajectory, community_colors, edge_frequencies, rollout
 from sector_graph import ALL, three_community_graph
 from tokenizer import Tokenizer
 
@@ -76,10 +77,10 @@ if __name__ == "__main__":
         if args.seed < 0:
             parser.error("--seed must be nonnegative")
         graph = three_community_graph()
-        blue = np.array([1., 0.75, 0.5])[graph.sector[:, 0]]
-        colors = np.column_stack((1 - blue, blue))
+        colors = community_colors(graph)
         tokenizer = Tokenizer(n_colors=2, n_slots=4)
-        agent = LastTokenAgent(tokenizer.vocab_size, np.random.default_rng(args.seed))
+        torch.manual_seed(args.seed)
+        agent = TransformerAgent(tokenizer.vocab_size).eval()
         rng = np.random.default_rng(args.seed + 1)
         walks = [rollout(graph, colors, agent, rng, tokenizer=tokenizer) for _ in range(5)]
         plot_graph(Path(__file__).with_name("edge-visits.png"), walks)

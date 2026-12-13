@@ -2,7 +2,10 @@
 name = "bno"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26"]
+dependencies = [
+    "numpy>=1.26",
+    "torch>=2.3",
+]
 
 [project.optional-dependencies]
 plot = ["matplotlib>=3.8"]

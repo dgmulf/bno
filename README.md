@@ -50,17 +50,26 @@ be reflected: `0 ↔ 2` and `1 ↔ 3`.
 import numpy as np
 from graph_agent import LastTokenAgent, rollout
 from sector_graph import three_community_graph
+from tokenizer import Tokenizer
 
 g = three_community_graph()
 # Red (0) or blue (1), sampled afresh on every visit, including the start.
 p_blue = np.array([1.0, 0.75, 0.5])[g.sector[:, 0]]
 color_probs = np.column_stack((1 - p_blue, p_blue))
-agent = LastTokenAgent(color_probs.shape[1] + g.neighbors.shape[1], np.random.default_rng(0))
-traj = rollout(g, color_probs, agent, np.random.default_rng(1), steps=100)
-print(traj.history[:5])  # first color, edge token, color, edge token, color
+tokenizer = Tokenizer(n_colors=2, n_slots=4)
+agent = LastTokenAgent(tokenizer.vocab_size, np.random.default_rng(0))
+traj = rollout(g, color_probs, agent, np.random.default_rng(1), tokenizer=tokenizer)
+history = tokenizer.encode(traj.colors, traj.slots)
+print(history[:5])  # first color, edge token, color, edge token, color
+
+# Reuse this walk with a model supporting six colors, without sampling again.
+larger = Tokenizer(n_colors=6, n_slots=4)
+print(larger.encode(traj.colors, traj.slots)[:5])
 ```
 
-The two colors use token IDs `0..1`; the four local edge slots use `2..5`.
+The tokenizer reserves space for all supported colors, then all edge slots.
+In the first vocabulary, slot 0 is token 2; in the larger one, it is token 6.
+`traj.colors` and `traj.slots` store raw IDs so neither depends on that offset.
 From a color-ending prefix the rollout samples a softmax over available edge
 slots only. It appends the edge token, follows that
 slot from the current node, and appends the color emitted by the destination.

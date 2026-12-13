@@ -13,6 +13,7 @@ from matplotlib.ticker import PercentFormatter
 
 from graph_agent import LastTokenAgent, Trajectory, edge_frequencies, rollout
 from sector_graph import ALL, three_community_graph
+from tokenizer import Tokenizer
 
 
 def plot_graph(path: Path, trajectories: Sequence[Trajectory] | None = None):
@@ -77,9 +78,10 @@ if __name__ == "__main__":
         graph = three_community_graph()
         blue = np.array([1., 0.75, 0.5])[graph.sector[:, 0]]
         colors = np.column_stack((1 - blue, blue))
-        agent = LastTokenAgent(colors.shape[1] + graph.neighbors.shape[1], np.random.default_rng(args.seed))
+        tokenizer = Tokenizer(n_colors=2, n_slots=4)
+        agent = LastTokenAgent(tokenizer.vocab_size, np.random.default_rng(args.seed))
         rng = np.random.default_rng(args.seed + 1)
-        walks = [rollout(graph, colors, agent, rng, steps=100) for _ in range(5)]
+        walks = [rollout(graph, colors, agent, rng, tokenizer=tokenizer) for _ in range(5)]
         plot_graph(Path(__file__).with_name("edge-visits.png"), walks)
     else:
         plot_graph(Path(__file__).with_name("three-pentagons.png"))

@@ -127,10 +127,10 @@ def rollout_batch(
     *,
     tokenizer: Tokenizer,
     count: int,
-    start_node: int = 0,
+    start_node: int | None = 0,
     steps: int = 100,
 ) -> Trajectory:
-    """Advance independent walks together, returning one row per walk in each field."""
+    """Advance walks together. With start_node=None, draw each start uniformly."""
     n_nodes, n_edges = graph.neighbors.shape
     color_probs = np.asarray(color_probs, dtype=float)
     if color_probs.ndim != 2 or color_probs.shape[0] != n_nodes:
@@ -139,7 +139,7 @@ def rollout_batch(
         raise ValueError("tokenizer must support all environment colors and edge slots")
     if np.any(color_probs < 0) or not np.allclose(color_probs.sum(axis=1), 1, rtol=0, atol=1e-8):
         raise ValueError("each color probability vector must be a distribution")
-    if not 0 <= start_node < n_nodes or steps < 0 or count < 1:
+    if n_nodes == 0 or (start_node is not None and not 0 <= start_node < n_nodes) or steps < 0 or count < 1:
         raise ValueError("expected a valid start node, nonnegative steps and positive count")
 
     color_cdf = color_probs.cumsum(axis=1)[:, :-1]
@@ -151,7 +151,7 @@ def rollout_batch(
     colors = np.empty((count, steps + 1), dtype=int)
     slots = np.empty((count, steps), dtype=int)
     nodes = np.empty((count, steps + 1), dtype=int)
-    nodes[:, 0] = start_node
+    nodes[:, 0] = rng.integers(n_nodes, size=count) if start_node is None else start_node
     colors[:, 0] = sample_colors(nodes[:, 0])
     for t in range(steps):
         rows = graph.neighbors[nodes[:, t]]

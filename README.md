@@ -88,8 +88,13 @@ move. Pass `None` instead of the agent for uniform sampling over available slots
 
 Run `uv run python train.py --save agent.pt` to train one model (omit `--save`
 to report metrics only). The default `--seed 0` reproduces a fixed dataset of
-100-move uniform walks from node 0: 512 training, 64 validation and 64 test
-trajectories. `rollout_batch` advances all walks together, one move at a time.
+100-move uniform walks: 512 training, 64 validation and 64 test trajectories.
+In all three splits, each walk starts independently at a uniformly sampled
+node. The model sees only its color, not the node ID. `rollout_batch` advances
+all walks together, one move at a time. Before splitting, training checks
+128-bit BLAKE2b hashes of complete node paths and, separately, complete token
+histories. A repeated hash stops training without resampling and reports the
+two rollout indices. Shared subpaths are allowed.
 Only the training rows are shuffled between epochs.
 
 The model predicts the first color from learned logits shared across walks,
@@ -102,8 +107,7 @@ in the example above, insert
 `agent.load_state_dict(torch.load("agent.pt", weights_only=True))` before `rollout`.
 
 The script also reports test accuracy for always predicting the most frequent
-color in the training walks. The walk distribution need not match the node
-counts: every walk starts at the same red node.
+color in the training walks.
 
 ## Edge visitation frequency
 

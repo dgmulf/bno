@@ -3,6 +3,7 @@
 import argparse
 from copy import deepcopy
 from dataclasses import dataclass
+from hashlib import blake2b
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,16 @@ from sector_graph import SectorGraph, three_community_graph
 from tokenizer import Tokenizer
 
 
+def check_unique(rows: np.ndarray, label: str) -> None:
+    """Keep only a 128-bit digest and the first rollout index for each sequence."""
+    seen = {}
+    for index, row in enumerate(rows):
+        digest = blake2b(row, digest_size=16).digest()
+        first = seen.setdefault(digest, index)
+        if first != index:
+            raise ValueError(f"Duplicate {label} hash for rollouts {first} and {index}")
+
+
 def collect_splits(
     graph: SectorGraph, colors: np.ndarray, rng: np.random.Generator,
     *, tokenizer: Tokenizer, sizes: tuple[int, int, int] = (512, 64, 64), steps: int = 100,
@@ -22,8 +33,12 @@ def collect_splits(
     """Return training, validation, and test tensors with one complete walk per row."""
     if min(sizes) < 1 or steps < 1:
         raise ValueError("each split needs at least one walk with at least one move")
-    walks = rollout_batch(graph, colors, None, rng, tokenizer=tokenizer, count=sum(sizes), steps=steps)
+    walks = rollout_batch(
+        graph, colors, None, rng, tokenizer=tokenizer, count=sum(sizes), start_node=None, steps=steps
+    )
+    check_unique(walks.nodes, "node path")
     histories = tokenizer.encode(walks.colors, walks.slots)
+    check_unique(histories, "token history")
     return torch.as_tensor(histories, dtype=torch.long).split(sizes)
 
 

@@ -53,10 +53,14 @@ class TransformerAgent(nn.Module):
             raise ValueError("expected positive dimensions and an even width per head")
         dim = width // heads
         self.register_buffer("frequencies", 10000 ** (-torch.arange(0, dim, 2).float() / dim))
-        self.initial_logits = nn.Parameter(torch.zeros(vocab_size))
-        self.embedding = nn.Embedding(vocab_size, width)
+        self.bos_id = vocab_size  # Input only: never a candidate color or edge.
+        self.embedding = nn.Embedding(vocab_size + 1, width)
         self.blocks = nn.ModuleList(Block(width, heads) for _ in range(layers))
         self.readout = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, vocab_size))
+
+    def with_bos(self, tokens: Tensor) -> Tensor:
+        """Prepend BOS to each row without changing the recorded walk."""
+        return F.pad(tokens, (1, 0), value=self.bos_id)
 
     def forward(self, tokens: Tensor, cache: KVCache | None = None) -> Tensor:
         """Return [batch, time, vocab] logits. Pass {} to cache, then only new tokens."""
@@ -168,6 +172,8 @@ def rollout_batch(
             if t:
                 suffix = np.column_stack((tokenizer.edge_tokens[slots[:, t - 1]], suffix))
             tokens = torch.as_tensor(suffix, dtype=torch.long, device=agent.frequencies.device)
+            if t == 0:
+                tokens = agent.with_bos(tokens)
             logits = agent(tokens, cache)[:, -1]
             if logits.size(1) != tokenizer.vocab_size:
                 raise ValueError("expected one logit per vocabulary token")

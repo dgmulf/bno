@@ -54,7 +54,9 @@ and the edges selected. The node identities stay hidden from the agent.
 
 `train.py` trains an agent to predict node colors on random walks through
 the three-community ring. Each node has a fixed color, and the coloring
-pattern varies by community.
+pattern varies by community. The agent predicts the first color from a
+beginning-of-sequence token and each subsequent color from the history
+through the preceding action.
 
 Run `uv run python train.py` to compare the agent’s test accuracy with a
 baseline that always predicts the most common color in the training walks.

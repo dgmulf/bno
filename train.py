@@ -43,10 +43,9 @@ def collect_splits(
 
 
 def color_predictions(model: TransformerAgent, histories: Tensor, n_colors: int):
-    """Predict the first color from a learned prior and later colors from edge prefixes."""
-    prior = model.initial_logits[:n_colors].expand(len(histories), 1, n_colors)
-    logits = model(histories[:, :-1])
-    predictions = torch.cat((prior, logits[:, 1::2, :n_colors]), dim=1)
+    """BOS and each edge occupy even input positions and predict the following color."""
+    logits = model(model.with_bos(histories[:, :-1]))
+    predictions = logits[:, ::2, :n_colors]
     return predictions.reshape(-1, n_colors), histories[:, ::2].reshape(-1)
 
 
